@@ -2,7 +2,18 @@
 
 A high-performance, zero-dependency virtualized log inspector built strictly with **Vanilla HTML5, CSS3, and ES6+ JavaScript**. No frameworks, icon packs, external fonts, or CDNs—open `index.html` directly in any modern browser.
 
-![LogStream 50K Demo](./assets/demo.gif)
+![LogStream 50K Desktop 1366x768](./assets/desktop-1366.png)
+
+<details>
+<summary>More Screenshots (Log Inspector Drawer & Tall Viewport)</summary>
+
+#### Click-to-Inspect Log Detail Drawer (`1366×768`)
+![LogStream 50K Detail Drawer](./assets/drawer-inspector.png)
+
+#### Tall Viewport Cap Check (`1400×2000` — capped at 51 rows / `1428px`, 60 DOM nodes, zero internal gap)
+![LogStream 50K Tall Viewport](./assets/tall-1400x2000.png)
+
+</details>
 
 ---
 
@@ -126,16 +137,29 @@ We **reuse a fixed pool of exactly 60 pre-allocated `.log-row` nodes**—we neve
 
 ---
 
+## Known Limitations
+
+- **Extreme broad-query trim frames (pending optimization approval):** Under normal searches (e.g., `"timeout"`, ~2,300 matches), real Chromium 100K trims finish in **`3.3–8.9 ms`**. Under an extreme query matching 100% of the buffer (`"a"`, `100,000` matches) while pinned, two consecutive trims reached **`17.1–17.8 ms`** (slightly above `16.7 ms`), dominated by `matchSet = new Set()` rebuilding (`8.2–9.4 ms`) and immediate canvas redraw (`5.5–5.6 ms`).
+- **Viewport height cap on ultra-tall screens:** To guarantee `<= 60` `.log-row` elements with overscan headroom and zero edge gaps without ever adding a 61st row, `.log-viewport` caps at `51` rows (`1428px`). On screens taller than `1428px + chrome` (e.g., `1400×2000`), unused space appears below the viewport border down to the footer.
+- **Timeline bucket precision under streaming:** New streaming logs append to bucket `59` in `O(1)` (`appendToTimelineTail()`); buckets redistribute evenly across `filteredIndices` only on full filter rebuilds or trims.
+- **Client-side regex backtracking:** User-supplied pathological regexes (e.g., catastrophic backtracking patterns like `(a+)+$`) run on the main thread without a Web Worker timeout.
+- **In-memory stream:** Logs are stored in memory inside the browser tab (bounded at `100,000` entries when `Cap 100K` is checked; disabling `Cap 100K` allows unbounded growth). `knownServices` only accumulates unique service names seen during the session.
+- **Static local UI:** Built strictly with Vanilla HTML/CSS/JS; no server persistence or shared saved views across reloads.
+
+---
+
 ## Verification Summary
 
-Verified after upgrading all files via syntax checks, static audit, and Node VM smoke tests against the actual `generator.js` and `app.js`:
+Verified on branch `audit/logstream-hardening` via **real headless Chromium (Playwright)** plus syntax/static checks:
 
-- `node --check generator.js` and `node --check app.js` — passed with zero errors.
-- Static audit — zero external URLs/CDNs/frameworks, zero `innerHTML`/`outerHTML`/`insertAdjacentHTML`/`document.write`, `.log-row` present, `MAX_DOM_NODES = 60` verified.
-- Node VM behavioral tests — confirmed:
-  - 50,000 initial logs loaded with `renderedDomNodes = 60` and `visibleRowCount = 60` at zoomed-out `viewportHeight = 4000px`.
-  - Multi-facet AND filter (`ERROR` × `pg-primary` × `"timeout"`) narrowed to `368` rows and `118` matches with exact `Next Match` offset math.
-  - Detail Drawer kept `renderedDomNodes = 60`, rendered `<script>alert(1)</script><img src=x onerror=alert(2)>` purely via `textContent` (zero child elements), parsed structured JSON cleanly, supported bookmarking (`B` filter) and `↑`/`↓` stepping.
-  - `Export Filtered` produced valid JSONL (`3,445` records) and valid CSV (`3,445` rows), revoked the temporary object URL, and displayed the toast count.
-  - `Slow/Timeouts` and `Reset` presets worked cleanly; interactive 60-bucket timeline scrubber jumped bucket 20 → `filteredPos = 16667`, `scrollTop = 466676`.
-  - Sticky auto-scroll, invalid regex error badge, and keyboard shortcuts (`P`, `B` ignored in inputs, `Esc` closes drawer without clearing search) all passed.
+- **Real browser trim profiling (`100K` cap, 4 consecutive trims):**
+  - Normal query (`"timeout"`, ~2,300 matches): `8.9ms`, `3.4ms`, `5.7ms`, `3.3ms` — all `<= 16.7ms`.
+  - Temp lowered cap (`51K`, ~1,200 matches): `8.0ms`, `2.1ms`, `5.4ms`, `2.2ms` — all `<= 16.7ms`.
+  - Extreme broad query (`"a"`, `100,000` matches): pinned `17.8ms` / `17.1ms` (**flagged**), unpinned `11.1ms` / `10.6ms`.
+- **DOM Stats (`#stat-dom-nodes` === `document.querySelectorAll('.log-row').length`):** Matched `60 / 60` (`actual = 60`) at initial load, `ERROR` filter, zero search matches, zero filtered rows (empty Bookmarks view), and after resizes to `1920×1200`, `1400×2000`, `800×600`, and `1366×768`.
+- **Browser interactions:**
+  - `1400×2000` tall window & `3840×2160` logical 50% zoom: `domRows = 60`, `clientHeight = 1427px` (`<= 1428px`), `topGapPx = 0`, `bottomGapPx = 0` (also `0px` gap at fractional mid-scroll `+13px`).
+  - Real `mouse.wheel(0, -18)` upward scroll while live `25/s` stream ran: unpinned immediately (`SCROLL UNPINNED`, `Jump to Latest` visible), stayed unpinned across `+850ms` of incoming ticks, and `Jump to Latest` re-pinned cleanly.
+  - First `Next` from `0 / 1,205` jumped to `1 / 1,205` (unpinned); fresh search + first `Previous` jumped to `1,205 / 1,205` (unpinned).
+  - Console check: `0` errors, `0` warnings.
+- **Static & syntax checks:** `node --check generator.js` and `node --check app.js` passed; `MEMORY_CAP = 100000` intact at `app.js:11`.
