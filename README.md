@@ -4,16 +4,8 @@ A high-performance, zero-dependency virtualized log inspector built strictly wit
 
 ![LogStream 50K Desktop 1366x768](./assets/desktop-1366.png)
 
-<details>
-<summary>More Screenshots (Log Inspector Drawer & Tall Viewport)</summary>
-
-#### Click-to-Inspect Log Detail Drawer (`1366×768`)
+### Click-to-Inspect Log Detail Drawer (`1366×768`)
 ![LogStream 50K Detail Drawer](./assets/drawer-inspector.png)
-
-#### Tall Viewport Cap Check (`1400×2000` — capped at 51 rows / `1428px`, 60 DOM nodes, zero internal gap)
-![LogStream 50K Tall Viewport](./assets/tall-1400x2000.png)
-
-</details>
 
 ---
 
