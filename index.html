@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>LogStream 50K (Lite) — Zero-Jank Virtualized Terminal</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="terminal-header" role="banner">
+      <div class="brand-group">
+        <span class="status-dot is-live" id="stream-indicator" aria-hidden="true"></span>
+        <h1 class="brand-title">LogStream <span class="brand-accent">50K</span></h1>
+        <span class="brand-tag">LITE</span>
+      </div>
+
+      <section class="telemetry-strip" aria-label="Live stream telemetry">
+        <div class="stat-cell">
+          <span class="stat-label">Total Logs</span>
+          <output class="stat-value" id="stat-total" aria-live="off">0</output>
+        </div>
+        <div class="stat-cell">
+          <span class="stat-label">Filtered</span>
+          <output class="stat-value" id="stat-filtered" aria-live="off">0</output>
+        </div>
+        <div class="stat-cell">
+          <span class="stat-label">DOM Nodes</span>
+          <output class="stat-value stat-dom" id="stat-dom-nodes" aria-live="off">0 / 60</output>
+        </div>
+        <div class="stat-cell">
+          <span class="stat-label">Stream Rate</span>
+          <output class="stat-value stat-rate" id="stat-rate" aria-live="polite">25/s</output>
+        </div>
+      </section>
+
+      <div class="header-actions">
+        <label class="cap-toggle" title="Keep memory bounded by trimming oldest logs past 100,000">
+          <input type="checkbox" id="memory-cap-toggle" checked>
+          <span>Cap 100K</span>
+        </label>
+        <button type="button" class="btn btn-stream" id="stream-toggle-btn" aria-pressed="false" title="Pause or resume log stream (P)">
+          <span id="stream-toggle-icon" aria-hidden="true">&#10074;&#10074;</span>
+          <span id="stream-toggle-label">Pause</span>
+          <kbd class="kbd-inline">P</kbd>
+        </button>
+      </div>
+    </header>
+
+    <section class="toolbar" aria-label="Filters, search, presets, and export">
+      <div class="level-filters" role="group" aria-label="Severity level filters">
+        <button type="button" class="pill pill-all is-active" data-level="ALL" aria-pressed="true">ALL</button>
+        <button type="button" class="pill pill-info" data-level="INFO" aria-pressed="false">INFO</button>
+        <button type="button" class="pill pill-warn" data-level="WARN" aria-pressed="false">WARN</button>
+        <button type="button" class="pill pill-error" data-level="ERROR" aria-pressed="false">ERROR</button>
+        <button type="button" class="pill pill-debug" data-level="DEBUG" aria-pressed="false">DEBUG</button>
+      </div>
+
+      <div class="facet-group" aria-label="Service and bookmark filters">
+        <select id="service-filter" class="select-control" aria-label="Filter by service" title="Filter by service name">
+          <option value="ALL">All Services</option>
+        </select>
+
+        <button type="button" class="pill pill-bookmark" id="bookmarks-filter-btn" aria-pressed="false" title="Toggle bookmarked-only view (B)">
+          <span aria-hidden="true">&#9733;</span>
+          <span id="bookmarks-count">0</span>
+          <kbd class="kbd-inline">B</kbd>
+        </button>
+      </div>
+
+      <div class="preset-group" role="group" aria-label="Saved view presets">
+        <button type="button" class="btn btn-preset" id="preset-errors-btn" title="Show ERROR logs only">Errors Only</button>
+        <button type="button" class="btn btn-preset" id="preset-slow-btn" title="Highlight slow queries, timeouts, and 5xx errors">Slow/Timeouts</button>
+        <button type="button" class="btn btn-preset btn-preset-reset" id="preset-reset-btn" title="Reset all filters and search">Reset</button>
+      </div>
+
+      <div class="search-group">
+        <div class="search-box" id="search-box">
+          <span class="search-prompt" aria-hidden="true">/</span>
+          <input
+            type="text"
+            id="search-input"
+            class="search-input"
+            placeholder="Filter keyword or regex..."
+            autocomplete="off"
+            spellcheck="false"
+            aria-label="Search logs"
+            aria-describedby="regex-error-badge"
+          >
+          <kbd class="kbd-inline kbd-search" aria-hidden="true">/</kbd>
+          <button
+            type="button"
+            class="btn-regex"
+            id="regex-toggle-btn"
+            aria-pressed="false"
+            title="Toggle regular expression search"
+          >.*</button>
+          <button
+            type="button"
+            class="btn-clear"
+            id="search-clear-btn"
+            title="Clear search (Esc)"
+            aria-label="Clear search"
+            hidden
+          >&times;</button>
+        </div>
+
+        <output class="match-readout" id="match-readout" aria-live="polite">0 / 0</output>
+
+        <div class="match-nav" role="group" aria-label="Match navigation">
+          <button type="button" class="btn btn-nav" id="prev-match-btn" title="Previous match (Shift+Enter)" aria-label="Previous match" disabled>&uarr;</button>
+          <button type="button" class="btn btn-nav" id="next-match-btn" title="Next match (Enter)" aria-label="Next match" disabled>&darr;</button>
+        </div>
+
+        <output class="regex-error-badge" id="regex-error-badge" role="alert" hidden></output>
+      </div>
+
+      <div class="export-group" aria-label="Export filtered logs">
+        <select id="export-format" class="select-control select-export" aria-label="Export format">
+          <option value="jsonl">JSONL</option>
+          <option value="csv">CSV</option>
+        </select>
+        <button type="button" class="btn btn-export" id="export-btn" title="Download currently filtered logs">Export Filtered</button>
+      </div>
+    </section>
+
+    <section class="timeline-bar" aria-label="Interactive timeline density scrubber">
+      <div class="timeline-meta">
+        <span class="timeline-label">TIMELINE HEATMAP</span>
+        <output class="timeline-summary" id="sparkline-summary" aria-live="off">0 ERR / 0 WARN</output>
+      </div>
+      <div class="timeline-track" id="timeline-track">
+        <canvas
+          id="error-sparkline"
+          class="sparkline-canvas"
+          width="600"
+          height="28"
+          role="slider"
+          aria-label="Click to jump to a time bucket in the filtered log history"
+          tabindex="0"
+        ></canvas>
+        <div id="timeline-tooltip" class="timeline-tooltip" role="tooltip" hidden></div>
+      </div>
+      <span class="timeline-hint">Click bucket to scrub</span>
+    </section>
+
+    <main class="terminal-main">
+      <div class="terminal-body">
+        <div class="log-pane">
+          <div class="column-header" aria-hidden="true">
+            <span class="col-line">#</span>
+            <span class="col-time">TIMESTAMP</span>
+            <span class="col-level">LEVEL</span>
+            <span class="col-service">SERVICE</span>
+            <span class="col-message">MESSAGE</span>
+          </div>
+
+          <div class="viewport-wrapper">
+            <section
+              id="log-viewport"
+              class="log-viewport"
+              tabindex="0"
+              role="log"
+              aria-live="off"
+              aria-label="Virtualized server log stream"
+            >
+              <div id="log-spacer" class="log-spacer">
+                <div id="log-window" class="log-window"></div>
+              </div>
+              <div id="empty-state" class="empty-state" hidden>
+                No log entries match the active filters.
+              </div>
+            </section>
+
+            <button
+              type="button"
+              id="jump-latest-btn"
+              class="jump-latest-btn"
+              hidden
+              title="Re-pin auto-scroll to newest logs"
+            >
+              <span aria-hidden="true">&darr;</span>
+              <span>Jump to Latest</span>
+            </button>
+          </div>
+        </div>
+
+        <aside id="detail-drawer" class="detail-drawer" aria-label="Log entry inspector" aria-hidden="true" hidden>
+          <div class="drawer-header">
+            <div class="drawer-title-group">
+              <span class="drawer-title">Log Inspector</span>
+              <span id="drawer-level-badge" class="cell-level badge-info">INFO</span>
+              <output id="drawer-id-label" class="drawer-id">#0</output>
+            </div>
+            <div class="drawer-header-actions">
+              <button type="button" class="btn btn-icon" id="drawer-prev-btn" title="Previous filtered log (Arrow Up)" aria-label="Previous log">&uarr;</button>
+              <button type="button" class="btn btn-icon" id="drawer-next-btn" title="Next filtered log (Arrow Down)" aria-label="Next log">&darr;</button>
+              <button type="button" class="btn btn-icon btn-star" id="drawer-bookmark-btn" aria-pressed="false" title="Bookmark / pin this log">&#9734;</button>
+              <button type="button" class="btn btn-icon" id="drawer-close-btn" title="Close inspector (Esc)" aria-label="Close inspector">&times;</button>
+            </div>
+          </div>
+
+          <div class="drawer-toolbar">
+            <button type="button" class="btn btn-copy" id="copy-raw-btn">Copy Raw Log</button>
+            <button type="button" class="btn btn-copy" id="copy-json-btn">Copy as JSON</button>
+            <output id="copy-feedback" class="copy-feedback" aria-live="polite" hidden></output>
+          </div>
+
+          <div class="drawer-content">
+            <section class="drawer-section">
+              <h2 class="drawer-section-title">Summary</h2>
+              <dl class="detail-grid" id="detail-fields">
+                <div class="detail-row"><dt>ID</dt><dd id="detail-id">-</dd></div>
+                <div class="detail-row"><dt>Timestamp</dt><dd id="detail-timestamp">-</dd></div>
+                <div class="detail-row"><dt>Level</dt><dd id="detail-level">-</dd></div>
+                <div class="detail-row"><dt>Service</dt><dd id="detail-service">-</dd></div>
+                <div class="detail-row"><dt>Trace ID</dt><dd id="detail-trace">-</dd></div>
+                <div class="detail-row"><dt>Host / Region</dt><dd id="detail-host">-</dd></div>
+              </dl>
+            </section>
+
+            <section class="drawer-section">
+              <h2 class="drawer-section-title">Message</h2>
+              <pre class="detail-code" id="detail-message"></pre>
+            </section>
+
+            <section class="drawer-section">
+              <h2 class="drawer-section-title">Structured JSON</h2>
+              <pre class="detail-code detail-json" id="detail-json"></pre>
+            </section>
+          </div>
+
+          <div class="drawer-footer">
+            <span><kbd>&uarr;</kbd>/<kbd>&darr;</kbd> Step lines &middot; <kbd>Esc</kbd> Close</span>
+          </div>
+        </aside>
+      </div>
+    </main>
+
+    <output id="toast-notification" class="toast-notification" role="status" aria-live="polite" hidden></output>
+
+    <footer class="terminal-footer">
+      <span class="footer-hint">Shortcuts: <kbd>/</kbd> Search &middot; <kbd>Enter</kbd>/<kbd>Shift+Enter</kbd> Next/Prev &middot; <kbd>P</kbd> Pause/Resume &middot; <kbd>B</kbd> Bookmarks &middot; <kbd>Esc</kbd> Close/Clear</span>
+      <output class="footer-status" id="pin-status" aria-live="polite">PINNED</output>
+    </footer>
+  </div>
+
+  <script src="generator.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
