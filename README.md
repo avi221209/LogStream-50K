@@ -1,4 +1,4 @@
-# LogStream 50K (Lite) — Zero-Jank Virtualized Terminal
+# <img src="./assets/logo.svg" alt="LogStream 50K logo" width="28" height="28" align="absmiddle" /> LogStream 50K (Lite) — Zero-Jank Virtualized Terminal
 
 A high-performance, zero-dependency virtualized log inspector built strictly with **Vanilla HTML5, CSS3, and ES6+ JavaScript**. No frameworks, icon packs, external fonts, or CDNs—open `index.html` directly in any modern browser.
 

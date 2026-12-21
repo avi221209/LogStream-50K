@@ -91,6 +91,31 @@ body {
   white-space: nowrap;
 }
 
+.brand-logo {
+  display: block;
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  transition: transform 0.14s ease, filter 0.14s ease;
+}
+
+.brand-logo .logo-badge,
+.brand-logo .logo-bar {
+  transition: stroke 0.14s ease, transform 0.14s ease;
+}
+
+.brand-group:hover .brand-logo {
+  filter: drop-shadow(0 0 6px rgba(34, 211, 238, 0.22));
+}
+
+.brand-group:hover .brand-logo .logo-badge {
+  stroke: #484f58;
+}
+
+.brand-group:hover .brand-logo .logo-bar-bot {
+  transform: translateX(1px);
+}
+
 .status-dot {
   width: 8px;
   height: 8px;
