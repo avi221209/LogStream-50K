@@ -20,22 +20,22 @@ A high-performance, zero-dependency virtualized log inspector built strictly wit
 
 ## Advanced Features
 
-1. **Click-to-Inspect Log Detail Drawer (`renderDetailDrawer()`, `app.js#L871-L905`):**
+1. **Click-to-Inspect Log Detail Drawer (`renderDetailDrawer()`, `app.js#L906-L940`):**
    - Clicking any `.log-row` opens a slide-over inspector (collapsing into a bottom sheet on narrow viewports) showing summary fields (`id`, `timestamp`, `level`, `service`, `traceId`, `host`/`region`), message, and formatted structured JSON—all rendered strictly via `textContent`.
    - Includes **Copy Raw Log** & **Copy as JSON** buttons with `Copied!` feedback (Clipboard API with safe fallback).
-   - **Pin / Bookmark Log (`★`)** toggle (`toggleBookmark()`, `app.js#L968`) highlights bookmarked rows across scrolling and filtering.
-   - `↑` / `↓` steps to the previous/next filtered log line while the drawer is open (`openDetailByFilteredPos()`, `app.js#L907`), scrolling the row into view automatically; `Esc` closes the drawer cleanly without clearing active search.
-2. **Multi-Facet Service Filter & Quick Presets (`matchesFacets()`, `app.js#L744`, `applyPreset()`, `app.js#L1001`):**
+   - **Pin / Bookmark Log (`★`)** toggle (`toggleBookmark()`, `app.js#L1003`) highlights bookmarked rows across scrolling and filtering.
+   - `↑` / `↓` steps to the previous/next filtered log line while the drawer is open (`openDetailByFilteredPos()`, `app.js#L942`), scrolling the row into view automatically; `Esc` closes the drawer cleanly without clearing active search.
+2. **Multi-Facet Service Filter & Quick Presets (`matchesFacets()`, `app.js#L779`, `applyPreset()`, `app.js#L1036`):**
    - Dynamic **Service Filter** dropdown auto-populated from unique `service` names in the initial and streaming logs.
    - Applies **AND logic** across **Severity × Service × Bookmarked-Only × Search Query** while keeping incoming streaming evaluation `O(1)` per log inside `flushIncomingQueue()`.
    - One-click **Saved View Presets**: `Errors Only`, `Slow/Timeouts` (`WARN`/`ERROR` + regex `slow|timeout|504|503|lag`), and `Reset`.
-3. **Live Filtered Export — JSONL / CSV (`serializeLogs()`, `app.js#L53-L89`, `exportFiltered()`, `app.js#L1057`):**
+3. **Live Filtered Export — JSONL / CSV (`serializeLogs()`, `app.js#L56-L92`, `exportFiltered()`, `app.js#L1092`):**
    - Streams the active `filteredIndices` slice into a downloadable `.jsonl` or RFC-4180 `.csv` file via `Blob` and a temporary object URL (revoked cleanly after download).
    - Displays the exact exported row count in an inline toast notification.
-4. **Interactive Canvas Timeline Scrubber & Density Heatmap (`rebuildTimelineBuckets()`, `app.js#L460`, `scrubToBucket()`, `app.js#L649`):**
+4. **Interactive Canvas Timeline Scrubber & Density Heatmap (`rebuildTimelineBuckets()`, `app.js#L477`, `scrubToBucket()`, `app.js#L676`):**
    - Replaces the static sparkline with a 60-bucket heatmap spanning the filtered log history (`INFO`/`DEBUG` base density, amber `WARN`, crimson `ERROR`) plus a live viewport scroll marker.
    - Hovering shows the bucket's timestamp range and exact `INFO / WARN / ERROR` counts in a crisp tooltip; clicking any bucket scrubs the virtual viewport directly to that slice.
-   - Streaming ticks update the tail bucket in `O(1)` via `appendToTimelineTail()` (`app.js#L511`).
+   - Streaming ticks update the tail bucket in `O(1)` via `appendToTimelineTail()` (`app.js#L528`).
 
 ---
 
@@ -65,16 +65,16 @@ A high-performance, zero-dependency virtualized log inspector built strictly wit
 ## Architecture Overview
 
 ### 1. Fixed-Pool DOM Virtualization & Math
-Instead of mounting 50,000 rows or tearing down/recreating DOM nodes on scroll, `initNodePool()` (`app.js#L671-L730`) creates **exactly 60** `<div class="log-row">` elements once during startup. Each row owns pre-allocated `<span>` cells (`cell-line`, `cell-time`, `cell-level`, `cell-service`, `cell-message`) and a click handler bound to its current `boundFilteredPos`.
+Instead of mounting 50,000 rows or tearing down/recreating DOM nodes on scroll, `initNodePool()` (`app.js#L702-L765`) creates **exactly 60** `<div class="log-row">` elements once during startup. Each row owns pre-allocated `<span>` cells (`cell-line`, `cell-time`, `cell-level`, `cell-service`, `cell-message`) and a click handler bound to its current `boundFilteredPos`.
 
 The spacer height gives the browser native scrollbar proportions:
 ```text
 spacerHeight = filteredIndices.length × ROW_HEIGHT   (ROW_HEIGHT = 28px)
 ```
-On each scroll, filter change, resize, or stream flush, `renderVirtualWindow()` (`app.js#L1108-L1197`) maps only the visible window onto those 60 recycled slots, hiding unused slots (`display: none`) rather than removing them.
+On each scroll, filter change, resize, or stream flush, `renderVirtualWindow()` (`app.js#L1143-L1230`) maps only the visible window onto those 60 recycled slots, hiding unused slots (`display: none`) rather than removing them.
 
 ### 2. Incremental Multi-Facet Filtering
-`filteredIndices` stores integer indices into `allLogs`—never duplicating 50,000 log objects. When new logs arrive from the stream, `flushIncomingQueue()` (`app.js#L1327-L1378`) tests **only the new entries** against `matchesFacets(log)` (`Severity × Service × Bookmarked`, `app.js#L744`) and the compiled search matcher (`O(1)` per incoming log), appending matching indices to `filteredIndices`, updating `matchPositions`, and bumping the tail timeline bucket via `appendToTimelineTail()` (`app.js#L511`). Full linear rebuilds (`rebuildFilteredIndex()`, `app.js#L1200`) run only when filter facets or search criteria change.
+`filteredIndices` stores integer indices into `allLogs`—never duplicating 50,000 log objects. When new logs arrive from the stream, `flushIncomingQueue()` (`app.js#L1396-L1454`) tests **only the new entries** against `matchesFacets(log)` (`Severity × Service × Bookmarked`, `app.js#L779`) and the compiled search matcher (`O(1)` per incoming log), appending matching indices to `filteredIndices`, updating `matchPositions`, and bumping the tail timeline bucket via `appendToTimelineTail()` (`app.js#L528`). Full linear rebuilds (`rebuildFilteredIndex()`, `app.js#L1233`) run only when filter facets or search criteria change.
 
 ---
 
@@ -85,45 +85,42 @@ On each scroll, filter change, resize, or stream flush, `renderVirtualWindow()` 
 
 We **reuse a fixed pool of exactly 60 pre-allocated `.log-row` nodes**—we never tear down, append, or remove rows during scrolling:
 
-1. **Pool constants** (`app.js#L4-L5`): `ROW_HEIGHT = 28` (matching `.log-row { height: 28px; }` in `styles.css`) and `MAX_DOM_NODES = 60`.
-2. **One-time pre-allocation** (`initNodePool()`, `app.js#L671-L730`): Creates exactly `MAX_DOM_NODES` (`60`) `<div class="log-row">` elements with pre-built child `<span>` nodes inside `#log-window`. Every pooled element starts hidden (`display: none`).
-3. **Hard zoom-out cap** (`renderVirtualWindow()`, `app.js#L1115-L1118`):
+1. **Pool constants** (`app.js#L4-L8`): `ROW_HEIGHT = 28`, `MAX_DOM_NODES = 60`, `OVERSCAN = 4`, and `MAX_VIEWPORT_ROWS = MAX_DOM_NODES - OVERSCAN * 2 - 1` (`51`, synced with CSS `--max-viewport-rows` so `.log-viewport` never exceeds `51` rows and never needs a 61st row or leaves a blank edge gap).
+2. **One-time pre-allocation** (`initNodePool()`, `app.js#L702-L765`): Creates exactly `MAX_DOM_NODES` (`60`) `<div class="log-row">` elements with pre-built child `<span>` nodes inside `#log-window`. Every pooled element starts hidden (`display: none`).
+3. **Hard zoom-out cap** (`renderVirtualWindow()`, `app.js#L1150-L1153`):
    ```js
    const visibleCount = Math.min(
      MAX_DOM_NODES,
      Math.ceil(viewportHeight / ROW_HEIGHT) + OVERSCAN * 2
    );
    ```
-   Even if the browser is zoomed out to 25% on a 4K display (e.g., `viewportHeight = 4000px`, where `Math.ceil(4000 / 28) + 8 = 151`), `visibleCount` is strictly clamped to `60`.
-4. **Recycling & GPU positioning loop** (`app.js#L1130-L1150`):
-   - Slots `>= activeCount` are hidden via `pooled.root.style.display = 'none'` (`app.js#L1133`, `app.js#L1143`).
-   - Active slots are positioned via `pooled.root.style.transform = 'translateY(' + filteredPos * ROW_HEIGHT + 'px)'` (`app.js#L1150`).
-   - Cell contents update strictly through `textContent` (or `appendHighlightedText()` at `app.js#L142-L212` using `createTextNode` + `<mark>` via `textContent`).
+   Even on a tall screen or zoomed-out browser, `visibleCount` is strictly clamped to `60` and `.log-viewport` `max-height` is capped at `51` rows (`1428px`).
+4. **Recycling & GPU positioning loop** (`app.js#L1168-L1188`):
+   - Slots `>= activeCount` are hidden via `pooled.root.style.display = 'none'`.
+   - Active slots are positioned via `pooled.root.style.transform = 'translateY(' + filteredPos * ROW_HEIGHT + 'px)'` (`app.js#L1187`).
+   - Cell contents update strictly through `textContent` (or `appendHighlightedText()` at `app.js#L148-L219` using `createTextNode` + `<mark>` via `textContent`, with cached `globalRegex`) only when `boundLogId` or `boundMatcherKey` changes.
    - Result: `document.querySelectorAll('.log-row').length` is strictly `60` (`<= 60`) at all times—on load, scrolling, filtering, streaming, opening the Detail Drawer, and zooming out.
 
 ### Question 02
 > *"While 25 new logs are coming in every second, how does your code know the difference between me scrolling up and your own auto-scroll? Also, how does 'Next Match' figure out the exact `scrollTop` when a level filter is turned on?"*
 
-**1. Distinguishing programmatic auto-scroll from user upward scroll (`app.js#L13`, `app.js#L331-L334`, `app.js#L763-L780`, `app.js#L1395-L1422`):**
-- State flags track intent: `isPinnedToBottom = true`, `isProgrammaticScroll = false`, and `expectedProgrammaticScrollTop = null` (`app.js#L331-L334`).
-- Whenever streaming logs flush in `flushIncomingQueue()` (`app.js#L1327-L1378`) and `isPinnedToBottom` is `true`, `scrollToBottom(true)` delegates to `setScrollTopProgrammatic(nextTop)` (`app.js#L763-L780`), which:
-  1. Sets `isProgrammaticScroll = true` and records `expectedProgrammaticScrollTop = clampedTop`.
-  2. Writes `viewport.scrollTop = clampedTop`.
-  3. Resets `isProgrammaticScroll = false` synchronously, and schedules clearing `expectedProgrammaticScrollTop = null` on the next animation frame (guarding against browsers that dispatch the `scroll` event asynchronously right after the setter returns).
-- Inside `handleScroll()` (`app.js#L1395-L1422`):
-  - If `isProgrammaticScroll === true`, it returns immediately without unpinning.
-  - If `expectedProgrammaticScrollTop !== null && Math.abs(viewport.scrollTop - expectedProgrammaticScrollTop) <= 1.5`, it consumes the flag and returns without unpinning.
-  - Otherwise it is a real user scroll. It computes `distanceFromBottom = viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop`. If `distanceFromBottom <= BOTTOM_PIN_THRESHOLD` (`ROW_HEIGHT * 1.5 = 42px`, `app.js#L13`), `isPinnedToBottom` stays `true`; if the user scrolls upward beyond `42px`, `isPinnedToBottom` flips to `false`, auto-scroll pauses, and the floating `↓ Jump to Latest` button is shown.
+**1. Distinguishing programmatic auto-scroll from user upward scroll (`app.js#L15-L16`, `app.js#L338-L342`, `app.js#L798-L817`, `app.js#L1471-L1507`):**
+- State flags track intent: `isPinnedToBottom = true`, `isProgrammaticScroll = false`, `expectedProgrammaticScrollTop = null`, and `lastScrollTop = 0` (`app.js#L338-L342`).
+- Whenever streaming logs flush in `flushIncomingQueue()` (`app.js#L1396-L1454`) and `isPinnedToBottom` is `true`, `scrollToBottom(true)` delegates to `setScrollTopProgrammatic(nextTop)` (`app.js#L798-L817`), which sets `isProgrammaticScroll = true`, records `expectedProgrammaticScrollTop = clampedTop`, writes `viewport.scrollTop = clampedTop`, updates `lastScrollTop`, and clears both flags on the matching `scroll` event or the next animation frame.
+- Inside `handleScroll()` (`app.js#L1471-L1507`):
+  - Matching programmatic scrolls (`Math.abs(currentTop - expectedProgrammaticScrollTop) <= 2`) are consumed and ignored so trimming, filtering, and resizing never unpin.
+  - Real user upward movement (`delta < -UNPIN_UPWARD_DELTA`, where `UNPIN_UPWARD_DELTA = 2` at `app.js#L15`) unpins immediately and shows `↓ Jump to Latest`.
+  - Scrolling back down within one row of the bottom (`distanceFromBottom <= REPIN_BOTTOM_THRESHOLD`, where `REPIN_BOTTOM_THRESHOLD = ROW_HEIGHT` at `app.js#L16`) re-pins automatically.
 
-**2. Computing exact `scrollTop` for "Next Match" with a level filter active (`app.js#L1487-L1528`):**
-- `matchPositions` stores **positions inside `filteredIndices`**, *not* raw indices in `allLogs` (populated both during `rebuildFilteredIndex()` at `app.js#L1200` and incrementally inside `flushIncomingQueue()` at `app.js#L1327-L1378`).
-- When the user clicks Next/Prev or presses `Enter`/`Shift+Enter`, `jumpToMatch()` (`app.js#L1487-L1528`) advances `currentMatchCursor` modulo `matchPositions.length` and reads:
+**2. Computing exact `scrollTop` for "Next Match" with a level filter active (`app.js#L1571-L1612`):**
+- `matchPositions` stores **positions inside `filteredIndices`**, *not* raw indices in `allLogs` (populated both during `rebuildFilteredIndex()` at `app.js#L1233` and incrementally inside `flushIncomingQueue()` at `app.js#L1396-L1454`).
+- From initial cursor `-1`, **Next** (`+1`) jumps to the **first** match (`0`) and **Previous** (`-1`) jumps to the **last** match (`total - 1`). Subsequent presses wrap modulo `matchPositions.length`:
   ```js
-  const filteredPos = matchPositions[currentMatchCursor]; // app.js#L1505
+  const filteredPos = matchPositions[currentMatchCursor]; // app.js#L1589
   const targetScrollTop = Math.max(
     0,
     filteredPos * ROW_HEIGHT - viewport.clientHeight / 2 + ROW_HEIGHT / 2
-  ); // app.js#L1508-L1511
+  ); // app.js#L1592-L1595
   ```
 - Because `filteredPos` is the row's position in the *filtered* list (after applying Severity × Service × Bookmarked filters), multiplying by `ROW_HEIGHT` (`28`) lands directly on the exact filtered row centered vertically in the viewport. It then unpins auto-scroll (`setPinnedState(false)`), scrolls via `setScrollTopProgrammatic(targetScrollTop)`, and re-renders the virtual window and timeline marker with the target row highlighted (`.is-active-match`).
 

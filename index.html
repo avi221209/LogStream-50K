@@ -134,9 +134,12 @@
           id="error-sparkline"
           class="sparkline-canvas"
           width="600"
-          height="28"
+          height="26"
           role="slider"
-          aria-label="Click to jump to a time bucket in the filtered log history"
+          aria-label="Timeline density scrubber. Use Left and Right arrow keys or click a bucket to jump."
+          aria-valuemin="0"
+          aria-valuemax="59"
+          aria-valuenow="59"
           tabindex="0"
         ></canvas>
         <div id="timeline-tooltip" class="timeline-tooltip" role="tooltip" hidden></div>

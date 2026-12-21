@@ -4,13 +4,16 @@
   const ROW_HEIGHT = 28;
   const MAX_DOM_NODES = 60;
   const OVERSCAN = 4;
+  // Derived from pool size and overscan (matches CSS --max-viewport-rows) so no edge gap or 61st row is needed
+  const MAX_VIEWPORT_ROWS = MAX_DOM_NODES - OVERSCAN * 2 - 1;
   const INITIAL_LOG_COUNT = 50000;
   const STREAM_RATE = 25;
   const MEMORY_CAP = 100000;
   const MEMORY_TRIM_SLACK = 5000;
   const TIMELINE_BUCKETS = 60;
   const SEARCH_DEBOUNCE_MS = 120;
-  const BOTTOM_PIN_THRESHOLD = ROW_HEIGHT * 1.5;
+  const UNPIN_UPWARD_DELTA = 2;
+  const REPIN_BOTTOM_THRESHOLD = ROW_HEIGHT;
 
   const LEVEL_BADGE_CLASS = Object.freeze({
     INFO: 'badge-info',
@@ -97,7 +100,8 @@
     if (useRegex) {
       try {
         const regex = new RegExp(query, 'i');
-        return { active: true, valid: true, error: '', useRegex: true, query, regex, lower: '' };
+        const globalRegex = new RegExp(query, 'gi');
+        return { active: true, valid: true, error: '', useRegex: true, query, regex, globalRegex, lower: '' };
       } catch (err) {
         return {
           active: true,
@@ -106,6 +110,7 @@
           useRegex: true,
           query,
           regex: null,
+          globalRegex: null,
           lower: ''
         };
       }
@@ -118,6 +123,7 @@
       useRegex: false,
       query,
       regex: null,
+      globalRegex: null,
       lower: query.toLowerCase()
     };
   }
@@ -150,7 +156,8 @@
     const target = fragment || container;
 
     if (matcher.useRegex) {
-      const globalRegex = new RegExp(matcher.regex.source, 'gi');
+      const globalRegex = matcher.globalRegex;
+      globalRegex.lastIndex = 0;
       let lastIndex = 0;
       let match;
       let guard = 0;
@@ -332,6 +339,16 @@
     let isProgrammaticScroll = false;
     let expectedProgrammaticScrollTop = null;
     let programmaticResetRafId = null;
+    let lastScrollTop = 0;
+    let activeSliderBucket = TIMELINE_BUCKETS - 1;
+
+    // Cached canvas CSS size (avoids forced synchronous layout reads after spacer writes)
+    let cachedCanvasWidth = 600;
+    let cachedCanvasHeight = 26;
+    let cachedViewportHeight = viewport ? viewport.clientHeight || 0 : 0;
+    let allocatedDomCount = 0;
+    let lastRenderedStart = 0;
+    let lastRenderedEnd = 0;
 
     // Streaming queue & rAF batching
     let incomingQueue = [];
@@ -545,8 +562,8 @@
       timelineDirty = false;
 
       const dpr = win.devicePixelRatio || 1;
-      const cssWidth = sparklineCanvas.clientWidth || 600;
-      const cssHeight = sparklineCanvas.clientHeight || 26;
+      const cssWidth = cachedCanvasWidth || 600;
+      const cssHeight = cachedCanvasHeight || 26;
       const targetW = Math.round(cssWidth * dpr);
       const targetH = Math.round(cssHeight * dpr);
       if (sparklineCanvas.width !== targetW || sparklineCanvas.height !== targetH) {
@@ -638,7 +655,7 @@
           b.error;
       }
 
-      const width = sparklineCanvas.clientWidth || 600;
+      const width = cachedCanvasWidth || 600;
       const clampedX = Math.max(95, Math.min(width - 95, pointerX));
       if (timelineTooltipEl.style) {
         timelineTooltipEl.style.left = clampedX + 'px';
@@ -646,9 +663,23 @@
       timelineTooltipEl.hidden = false;
     }
 
+    function measureLayoutSizes() {
+      if (sparklineCanvas) {
+        cachedCanvasWidth = sparklineCanvas.clientWidth || 600;
+        cachedCanvasHeight = sparklineCanvas.clientHeight || 26;
+      }
+      if (viewport) {
+        cachedViewportHeight = viewport.clientHeight || 0;
+      }
+    }
+
     function scrubToBucket(bucketIdx) {
       if (bucketIdx < 0 || bucketIdx >= timelineBuckets.length || filteredIndices.length === 0) {
         return null;
+      }
+      activeSliderBucket = bucketIdx;
+      if (sparklineCanvas) {
+        sparklineCanvas.setAttribute('aria-valuenow', String(bucketIdx));
       }
       const b = timelineBuckets[bucketIdx];
       const targetPos =
@@ -727,6 +758,10 @@
       if (fragment) {
         logWindow.appendChild(fragment);
       }
+      allocatedDomCount =
+        typeof doc.querySelectorAll === 'function'
+          ? doc.querySelectorAll('.log-row').length
+          : rowPool.length;
     }
 
     function matchesLevel(log) {
@@ -761,17 +796,19 @@
     }
 
     function setScrollTopProgrammatic(nextTop) {
-      const maxScroll = Math.max(0, filteredIndices.length * ROW_HEIGHT - viewport.clientHeight);
+      const viewH = viewport.clientHeight || cachedViewportHeight || 0;
+      const maxScroll = Math.max(0, filteredIndices.length * ROW_HEIGHT - viewH);
       const clampedTop = Math.max(0, Math.min(maxScroll, nextTop));
       isProgrammaticScroll = true;
       expectedProgrammaticScrollTop = clampedTop;
       viewport.scrollTop = clampedTop;
-      isProgrammaticScroll = false;
+      lastScrollTop = clampedTop;
 
       if (programmaticResetRafId !== null) {
         caf(programmaticResetRafId);
       }
       programmaticResetRafId = raf(function () {
+        isProgrammaticScroll = false;
         expectedProgrammaticScrollTop = null;
         programmaticResetRafId = null;
       });
@@ -780,7 +817,8 @@
     }
 
     function scrollToBottom(pinned) {
-      const maxScroll = Math.max(0, filteredIndices.length * ROW_HEIGHT - viewport.clientHeight);
+      const viewH = viewport.clientHeight || cachedViewportHeight || 0;
+      const maxScroll = Math.max(0, filteredIndices.length * ROW_HEIGHT - viewH);
       if (pinned) {
         setPinnedState(true);
       }
@@ -788,10 +826,7 @@
     }
 
     function getDomNodeCount() {
-      if (typeof doc.querySelectorAll === 'function') {
-        return doc.querySelectorAll('.log-row').length;
-      }
-      return rowPool.length;
+      return allocatedDomCount || rowPool.length;
     }
 
     function updateTelemetry() {
@@ -1121,6 +1156,8 @@
       const start = Math.max(0, Math.min(maxStart, rawStart));
       const end = Math.min(filteredCount, start + visibleCount);
       const activeCount = end - start;
+      lastRenderedStart = start;
+      lastRenderedEnd = end;
 
       const highlightActive = activeMatcher.active && activeMatcher.valid;
       const matcherKey = highlightActive
@@ -1163,28 +1200,24 @@
           pooled.root.className = rowClass;
         }
 
-        // Reuse existing spans and only touch textContent / safe <mark> nodes
-        pooled.lineEl.textContent = String(log.id);
-        pooled.timeEl.textContent = log.timestamp;
-
-        const badgeClass = 'cell-level ' + (LEVEL_BADGE_CLASS[log.level] || 'badge-debug');
-        if (pooled.levelEl.className !== badgeClass) {
-          pooled.levelEl.className = badgeClass;
-        }
-        if (highlightActive && isMatch) {
-          appendHighlightedText(doc, pooled.levelEl, log.level, activeMatcher);
-        } else {
-          pooled.levelEl.textContent = log.level;
-        }
-
         const needsContentUpdate =
           pooled.boundLogId !== log.id || pooled.boundMatcherKey !== matcherKey;
 
         if (needsContentUpdate) {
+          // Reuse existing spans and only touch textContent / safe <mark> nodes when slot binding changes
+          pooled.lineEl.textContent = String(log.id);
+          pooled.timeEl.textContent = log.timestamp;
+
+          const badgeClass = 'cell-level ' + (LEVEL_BADGE_CLASS[log.level] || 'badge-debug');
+          if (pooled.levelEl.className !== badgeClass) {
+            pooled.levelEl.className = badgeClass;
+          }
           if (highlightActive && isMatch) {
+            appendHighlightedText(doc, pooled.levelEl, log.level, activeMatcher);
             appendHighlightedText(doc, pooled.serviceEl, log.service, activeMatcher);
             appendHighlightedText(doc, pooled.messageEl, log.message, activeMatcher);
           } else {
+            pooled.levelEl.textContent = log.level;
             pooled.serviceEl.textContent = log.service;
             pooled.messageEl.textContent = log.message;
           }
@@ -1234,7 +1267,7 @@
         if (drawerNextBtn) drawerNextBtn.disabled = selectedFilteredPos < 0 || selectedFilteredPos >= filteredIndices.length - 1;
       }
 
-      // Preserve active match cursor if the same log entry still matches
+      // From cursor -1, Next goes to first match (0) and Previous goes to last match (total - 1)
       if (rebuildOpts.preserveCursor && prevActiveLogId !== -1 && matchPositions.length > 0) {
         let foundCursor = -1;
         for (let m = 0; m < matchPositions.length; m++) {
@@ -1247,9 +1280,8 @@
         currentMatchCursor = foundCursor;
         activeMatchFilteredPos = foundCursor >= 0 ? matchPositions[foundCursor] : -1;
       } else {
-        currentMatchCursor = matchPositions.length > 0 && canSearch ? 0 : -1;
-        activeMatchFilteredPos =
-          currentMatchCursor >= 0 ? matchPositions[currentMatchCursor] : -1;
+        currentMatchCursor = -1;
+        activeMatchFilteredPos = -1;
       }
 
       rebuildTimelineBuckets();
@@ -1270,11 +1302,30 @@
     }
 
     function trimMemoryIfNeeded() {
-      if (!memoryCapEnabled) return;
-      if (allLogs.length < MEMORY_CAP + MEMORY_TRIM_SLACK) return;
+      if (!memoryCapEnabled) return { trimmed: false, removedFiltered: 0 };
+      if (allLogs.length < MEMORY_CAP + MEMORY_TRIM_SLACK) {
+        return { trimmed: false, removedFiltered: 0 };
+      }
 
       const dropCount = allLogs.length - MEMORY_CAP;
-      allLogs.splice(0, dropCount);
+      const minSurvivingId = allLogs[dropCount] ? allLogs[dropCount].id : Infinity;
+      const prevScrollTop = viewport.scrollTop || 0;
+
+      // Dense slice releases evicted entries cleanly for GC
+      allLogs = allLogs.slice(dropCount);
+
+      // Prune evicted bookmarks so bookmark badge & filter stay exact
+      let bookmarksChanged = false;
+      if (bookmarkedIds.size > 0) {
+        const toDelete = [];
+        bookmarkedIds.forEach(function (id) {
+          if (id < minSurvivingId) toDelete.push(id);
+        });
+        for (let i = 0; i < toDelete.length; i++) {
+          bookmarkedIds.delete(toDelete[i]);
+          bookmarksChanged = true;
+        }
+      }
 
       let removedFiltered = 0;
       const nextFiltered = [];
@@ -1288,11 +1339,18 @@
       }
       filteredIndices = nextFiltered;
 
+      // Single-pass match rebase and cursor tracking (avoids O(M) indexOf)
+      const shiftedActiveTarget =
+        activeMatchFilteredPos >= 0 ? activeMatchFilteredPos - removedFiltered : -1;
+      let nextActiveCursor = -1;
       const nextMatches = [];
       const nextMatchSet = new Set();
       for (let m = 0; m < matchPositions.length; m++) {
         const shiftedPos = matchPositions[m] - removedFiltered;
         if (shiftedPos >= 0) {
+          if (shiftedPos === shiftedActiveTarget) {
+            nextActiveCursor = nextMatches.length;
+          }
           nextMatches.push(shiftedPos);
           nextMatchSet.add(shiftedPos);
         }
@@ -1300,27 +1358,38 @@
       matchPositions = nextMatches;
       matchSet = nextMatchSet;
 
-      if (activeMatchFilteredPos >= 0) {
-        activeMatchFilteredPos -= removedFiltered;
-        if (activeMatchFilteredPos < 0) {
-          currentMatchCursor = matchPositions.length > 0 ? 0 : -1;
-          activeMatchFilteredPos =
-            currentMatchCursor >= 0 ? matchPositions[currentMatchCursor] : -1;
-        } else {
-          currentMatchCursor = matchPositions.indexOf(activeMatchFilteredPos);
+      if (shiftedActiveTarget >= 0 && nextActiveCursor >= 0) {
+        activeMatchFilteredPos = shiftedActiveTarget;
+        currentMatchCursor = nextActiveCursor;
+      } else {
+        activeMatchFilteredPos = -1;
+        currentMatchCursor = -1;
+      }
+
+      let shouldCloseDrawer = false;
+      if (drawerOpen && selectedFilteredPos >= 0) {
+        selectedFilteredPos -= removedFiltered;
+        if (selectedFilteredPos < 0) {
+          shouldCloseDrawer = true;
         }
       }
 
-      if (drawerOpen && selectedFilteredPos >= 0) {
-        selectedFilteredPos -= removedFiltered;
-        if (selectedFilteredPos < 0) closeDetailDrawer();
-      }
+      // Strict ordering: rebuild timeline & update spacer height BEFORE adjusting scrollTop
+      rebuildTimelineBuckets();
+      updateSpacerHeight();
 
       if (!isPinnedToBottom && removedFiltered > 0) {
-        setScrollTopProgrammatic(viewport.scrollTop - removedFiltered * ROW_HEIGHT);
+        setScrollTopProgrammatic(prevScrollTop - removedFiltered * ROW_HEIGHT);
       }
 
-      rebuildTimelineBuckets();
+      if (bookmarksChanged) {
+        updateBookmarkUI();
+      }
+      if (shouldCloseDrawer) {
+        closeDetailDrawer();
+      }
+
+      return { trimmed: true, removedFiltered };
     }
 
     // Incrementally processes incoming queued logs inside requestAnimationFrame
@@ -1337,6 +1406,7 @@
       incomingQueue = [];
 
       const canSearch = activeMatcher.active && activeMatcher.valid;
+      const prevFilteredCount = filteredIndices.length;
       let discoveredService = false;
 
       for (let i = 0; i < batch.length; i++) {
@@ -1365,15 +1435,21 @@
         renderServiceOptions();
       }
 
-      trimMemoryIfNeeded();
-      updateSpacerHeight();
+      const trimResult = trimMemoryIfNeeded();
+      if (!trimResult.trimmed) {
+        updateSpacerHeight();
+      }
       updateSearchUI();
 
       if (isPinnedToBottom) {
         scrollToBottom(true);
+        renderVirtualWindow();
+      } else if (trimResult.trimmed || lastRenderedEnd >= prevFilteredCount - OVERSCAN) {
+        renderVirtualWindow();
+      } else {
+        updateTelemetry();
       }
 
-      renderVirtualWindow();
       renderTimelineCanvas();
     }
 
@@ -1391,29 +1467,38 @@
       scheduleFlush();
     }
 
-    // Distinguishes user upward scrolling from programmatic auto-scroll
+    // Unpins on >2px user upward scroll; re-pins when user scrolls down within 1 row of bottom; ignores programmatic scrolls
     function handleScroll() {
-      if (isProgrammaticScroll) {
-        return;
-      }
+      const currentTop = viewport.scrollTop || 0;
 
       if (
         expectedProgrammaticScrollTop !== null &&
-        Math.abs(viewport.scrollTop - expectedProgrammaticScrollTop) <= 1.5
+        Math.abs(currentTop - expectedProgrammaticScrollTop) <= 2
       ) {
         expectedProgrammaticScrollTop = null;
+        isProgrammaticScroll = false;
+        lastScrollTop = currentTop;
         return;
       }
 
+      if (isProgrammaticScroll && expectedProgrammaticScrollTop === null) {
+        lastScrollTop = currentTop;
+        return;
+      }
+
+      isProgrammaticScroll = false;
       expectedProgrammaticScrollTop = null;
 
-      const distanceFromBottom =
-        viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
+      const delta = currentTop - lastScrollTop;
+      lastScrollTop = currentTop;
 
-      if (distanceFromBottom <= BOTTOM_PIN_THRESHOLD) {
-        setPinnedState(true);
-      } else {
+      const distanceFromBottom =
+        viewport.scrollHeight - viewport.clientHeight - currentTop;
+
+      if (delta < -UNPIN_UPWARD_DELTA) {
         setPinnedState(false);
+      } else if (distanceFromBottom <= REPIN_BOTTOM_THRESHOLD) {
+        setPinnedState(true);
       }
 
       timelineDirty = true;
@@ -1470,16 +1555,15 @@
     }
 
     function scheduleSearch(rawQuery) {
-      searchQuery = rawQuery;
       if (searchClearBtn) {
-        searchClearBtn.hidden = searchQuery.length === 0;
+        searchClearBtn.hidden = (rawQuery || '').length === 0;
       }
       if (searchDebounceTimer !== null) {
         clearTimeout(searchDebounceTimer);
       }
       searchDebounceTimer = setTimeout(function () {
         searchDebounceTimer = null;
-        applySearchNow(searchQuery, useRegex);
+        applySearchNow(rawQuery, useRegex);
       }, SEARCH_DEBOUNCE_MS);
     }
 
@@ -1634,6 +1718,16 @@
           const bIdx = Math.min(TIMELINE_BUCKETS - 1, Math.floor((x / Math.max(1, rect.width)) * TIMELINE_BUCKETS));
           scrubToBucket(bIdx);
         });
+
+        sparklineCanvas.addEventListener('keydown', function (e) {
+          if (e.key === 'ArrowLeft') {
+            e.preventDefault();
+            scrubToBucket(Math.max(0, activeSliderBucket - 1));
+          } else if (e.key === 'ArrowRight') {
+            e.preventDefault();
+            scrubToBucket(Math.min(TIMELINE_BUCKETS - 1, activeSliderBucket + 1));
+          }
+        });
       }
 
       // Detail drawer controls
@@ -1725,6 +1819,7 @@
 
       if (typeof win.addEventListener === 'function') {
         win.addEventListener('resize', function () {
+          measureLayoutSizes();
           if (isPinnedToBottom) {
             scrollToBottom(true);
           }
@@ -1739,7 +1834,11 @@
         doc.addEventListener('keydown', function (e) {
           const target = e.target;
           const tag = target && target.tagName ? target.tagName.toUpperCase() : '';
-          const isEditable = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+          const isEditable =
+            tag === 'INPUT' ||
+            tag === 'TEXTAREA' ||
+            tag === 'SELECT' ||
+            Boolean(target && target.isContentEditable);
           const hasModifier = e.ctrlKey || e.metaKey || e.altKey;
 
           if (e.key === 'Escape') {
@@ -1766,12 +1865,14 @@
           }
 
           if ((e.key === 'p' || e.key === 'P') && !isEditable && !hasModifier) {
+            if (e.repeat) return;
             e.preventDefault();
             toggleStream();
             return;
           }
 
           if ((e.key === 'b' || e.key === 'B') && !isEditable && !hasModifier) {
+            if (e.repeat) return;
             e.preventDefault();
             toggleBookmarkedOnly();
             return;
@@ -1795,6 +1896,7 @@
 
     // Boot sequence
     initNodePool();
+    measureLayoutSizes();
     allLogs = generator.generateInitialLogs(initialCount, { seed: opts.seed, resetId: true });
     for (let i = 0; i < allLogs.length; i++) {
       registerService(allLogs[i].service);
@@ -1891,6 +1993,7 @@
     ROW_HEIGHT,
     MAX_DOM_NODES,
     OVERSCAN,
+    MAX_VIEWPORT_ROWS,
     INITIAL_LOG_COUNT,
     STREAM_RATE,
     MEMORY_CAP,

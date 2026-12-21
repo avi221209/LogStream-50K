@@ -9,8 +9,8 @@
   --border-focus: #58a6ff;
 
   --text-primary: #e6edf3;
-  --text-secondary: #9da7b3;
-  --text-muted: #6e7681;
+  --text-secondary: #a8b2bd;
+  --text-muted: #8d96a0;
 
   --info-fg: #58a6ff;
   --info-bg: rgba(56, 139, 253, 0.14);
@@ -36,6 +36,10 @@
   --active-match-accent: #58a6ff;
 
   --row-height: 28px;
+  --max-dom-nodes: 60;
+  --overscan: 4;
+  /* Derived from pool size and overscan so even fractional scroll offsets never need a 61st row or leave an edge gap */
+  --max-viewport-rows: calc(var(--max-dom-nodes) - var(--overscan) * 2 - 1);
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
   --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
 }
@@ -232,8 +236,12 @@ body {
 .btn-regex:focus-visible,
 .btn-clear:focus-visible,
 .jump-latest-btn:focus-visible,
-.log-viewport:focus-visible {
-  outline: 1px solid var(--border-focus);
+.log-viewport:focus-visible,
+.select-control:focus-visible,
+.sparkline-canvas:focus-visible,
+.cap-toggle input:focus-visible,
+.log-row:focus-visible {
+  outline: 2px solid var(--border-focus);
   outline-offset: 1px;
 }
 
@@ -440,46 +448,6 @@ body {
   white-space: nowrap;
 }
 
-/* Sparkline Widget */
-.sparkline-widget {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 2px 8px;
-  background: var(--bg-canvas);
-  border: 1px solid var(--border-default);
-  border-radius: 4px;
-  flex-shrink: 0;
-}
-
-.sparkline-meta {
-  display: flex;
-  flex-direction: column;
-  line-height: 1.15;
-  white-space: nowrap;
-}
-
-.sparkline-label {
-  font-family: var(--font-mono);
-  font-size: 9px;
-  letter-spacing: 0.04em;
-  color: var(--text-muted);
-}
-
-.sparkline-count {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--text-secondary);
-  font-variant-numeric: tabular-nums;
-}
-
-.sparkline-canvas {
-  display: block;
-  width: 100%;
-  height: 26px;
-}
-
 /* Log Table & Virtualized Viewport */
 .terminal-main {
   display: flex;
@@ -511,20 +479,27 @@ body {
   text-align: right;
 }
 
+.col-level {
+  text-align: center;
+}
+
 .viewport-wrapper {
   position: relative;
   flex: 1 1 auto;
   min-height: 0;
+  max-height: calc(var(--row-height) * var(--max-viewport-rows));
 }
 
 .log-viewport {
   position: relative;
   width: 100%;
   height: 100%;
+  max-height: calc(var(--row-height) * var(--max-viewport-rows));
   overflow-y: auto;
   overflow-x: hidden;
   background: var(--bg-canvas);
   contain: strict;
+  border-bottom: 1px solid var(--border-subtle);
 }
 
 .log-viewport::-webkit-scrollbar {
@@ -1194,6 +1169,22 @@ body {
 
 .toast-notification[hidden] {
   display: none;
+}
+
+/* Reduced motion preference */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .jump-latest-btn:hover {
+    transform: none;
+  }
 }
 
 /* Responsive tweaks */
